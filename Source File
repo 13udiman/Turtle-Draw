@@ -1,0 +1,152 @@
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <string>
+
+#include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/string.hpp"
+#include "geometry_msgs/msg/twist.hpp"            
+#include "turtlesim/msg/pose.hpp"                 
+#include "turtlesim/srv/set_pen.hpp"              
+#include "turtlesim/srv/teleport_absolute.hpp" 
+#include "turtlesim/srv/spawn.hpp"
+#include "turtlesim/srv/kill.hpp"
+
+#define PI 3.14159265358979323846
+
+using namespace std::chrono_literals;
+
+class drawing_turtle : public rclcpp::Node {
+public:
+
+    drawing_turtle() : Node("drawing_turtle") {
+    pub_ = this->create_publisher<geometry_msgs::msg::Twist>("/turtle1/cmd_vel", 10);
+    spawn_client_ = this->create_client<turtlesim::srv::Spawn>("spawn");
+    kill_client_ = this->create_client<turtlesim::srv::Kill>("kill");
+    RCLCPP_INFO(this->get_logger(), "drawing_turtle node started!");
+    face();
+  }
+
+private:
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub_;
+  rclcpp::Client<turtlesim::srv::Spawn>::SharedPtr spawn_client_;
+  rclcpp::Client<turtlesim::srv::Kill>::SharedPtr kill_client_;
+  void spawn_turtle(const std::string &name, float x, float y, float degree)
+  {
+    float theta = degree*PI/180;
+    auto req = std::make_shared<turtlesim::srv::Spawn::Request>();
+    req->x = x;
+    req->y = y;
+    req->theta = theta;
+    req->name = name;
+    spawn_client_->wait_for_service();
+    spawn_client_->async_send_request(req);
+    RCLCPP_INFO(this->get_logger(), "Spawned new turtle: %s", name.c_str());
+  }
+
+  void kill_turtle(const std::string &name)
+  {
+    auto request = std::make_shared<turtlesim::srv::Kill::Request>();
+    request->name = name;
+    kill_client_->wait_for_service();
+    auto result_future = kill_client_->async_send_request(request);
+  }
+
+  void publish_twist(double linear, double angular, double duration) {
+    geometry_msgs::msg::Twist twist;
+    twist.linear.x = linear;
+    twist.angular.z = angular;
+
+    rclcpp::Rate rate(20);
+    int steps = int(duration * 20);
+    for (int i = 0; i < steps; i++) {
+      pub_->publish(twist);
+      rate.sleep();
+    }
+
+    twist.linear.x = 0;
+    twist.angular.z = 0;
+    pub_->publish(twist);
+  }
+
+  void set_pen_color(int r, int g, int b) {
+    auto client = this->create_client<turtlesim::srv::SetPen>("/turtle1/set_pen");
+    auto req = std::make_shared<turtlesim::srv::SetPen::Request>();
+    req->r = r;
+    req->g = g;
+    req->b = b;
+    req->width = 3;
+    req->off = 0;
+    client->async_send_request(req);
+  }
+
+  void teleport(float x, float y, float degree) {
+    auto node = rclcpp::Node::make_shared("teleporter");
+    auto client = node->create_client<turtlesim::srv::TeleportAbsolute>("/turtle1/teleport_absolute");
+    auto req = std::make_shared<turtlesim::srv::TeleportAbsolute::Request>();
+    float theta = (degree * PI) / 180;
+    req->x = x;
+    req->y = y;
+    req->theta = theta;
+
+    auto result = client->async_send_request(req);
+    rclcpp::spin_until_future_complete(node, result);
+  }
+
+  void circle(double r) {
+    set_pen_color(255, 255, 0);
+    double angular = 10.0;
+    double linear = angular * r;
+    double duration = (PI * r * 2) / linear + 0.2;
+    publish_twist(linear, angular, duration);
+  }
+
+  void eyes() {
+    double angular = 0.0;
+    double linear = 2.0;
+    double duration = 0.4;
+    publish_twist(linear, angular, duration);
+  }
+
+  void mouth() {
+    double angular = 1.4;
+    double linear = 2.0;
+    double duration = 0.85;
+    publish_twist(linear, angular, duration);
+  }
+
+  void face() {
+    for (double i = 5.5; i >= 4.0; i-=0.05)
+    {
+        teleport(5.5, i, 0);
+        circle(5.5-i);
+    }
+    set_pen_color(0, 0, 0);
+    kill_turtle("turtle1");
+    rclcpp::sleep_for(2000ms);
+    spawn_turtle("turtle1", 5.65, 5.6, 30.0);
+    rclcpp::sleep_for(2000ms);
+    eyes();
+    kill_turtle("turtle1");
+    rclcpp::sleep_for(2000ms);
+    spawn_turtle("turtle1", 5.35, 5.6, 150.0);
+    rclcpp::sleep_for(2000ms);
+    eyes();
+    kill_turtle("turtle1");
+    rclcpp::sleep_for(2000ms);
+    spawn_turtle("turtle1", 4.7, 5.0, 330.0);
+    rclcpp::sleep_for(2000ms);
+    mouth();
+    kill_turtle("turtle1");
+  }
+};
+
+int main(int argc, char *argv[]) {
+  rclcpp::init(argc, argv);
+
+  auto node = std::make_shared<drawing_turtle>();
+
+  rclcpp::spin(node);
+  rclcpp::shutdown();
+  return 0;
+}
